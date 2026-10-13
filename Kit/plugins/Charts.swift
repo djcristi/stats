@@ -344,6 +344,8 @@ public class LineChartView: ChartView {
     
     private let plot = PlotView()
     private let minMaxLabel = NSTextField(labelWithString: "")
+    private let minLabel = NSTextField(labelWithString: "")
+    private let avgLabel = NSTextField(labelWithString: "")
     private static let xLegendFont = NSFont.systemFont(ofSize: 9, weight: .light)
     private static let xLegendSampleWidth = "00:00:00".widthOfString(usingFont: xLegendFont)
     
@@ -355,6 +357,7 @@ public class LineChartView: ChartView {
     private var gradientFill: Bool = true
     private var flipY: Bool = false
     private var minMax: Bool = false
+    private var average: Bool = false
     private var color: NSColor
     private var suffix: String
     private var toolTipFunc: ((DoubleValue) -> String)?
@@ -405,6 +408,14 @@ public class LineChartView: ChartView {
         self.minMaxLabel.isHidden = true
         self.addSubview(self.minMaxLabel)
         
+        self.minLabel.font = NSFont.systemFont(ofSize: 9, weight: .light)
+        self.minLabel.isHidden = true
+        self.addSubview(self.minLabel)
+        
+        self.avgLabel.font = NSFont.systemFont(ofSize: 9, weight: .light)
+        self.avgLabel.isHidden = true
+        self.addSubview(self.avgLabel)
+        
         self.dateFormatter.dateFormat = "dd/MM HH:mm:ss"
         self.legendDateFormatter.dateFormat = "HH:mm:ss"
         
@@ -437,6 +448,7 @@ public class LineChartView: ChartView {
         var gradientFill: Bool = true
         var flipY: Bool = false
         var minMax: Bool = false
+        var average: Bool = false
         var color: NSColor = .controlAccentColor
         var suffix: String = "%"
         var toolTipFunc: ((DoubleValue) -> String)?
@@ -453,6 +465,7 @@ public class LineChartView: ChartView {
             gradientFill = self.gradientFill
             flipY = self.flipY
             minMax = self.minMax
+            average = self.average
             color = self.color
             suffix = self.suffix
             toolTipFunc = self.toolTipFunc
@@ -557,13 +570,52 @@ public class LineChartView: ChartView {
             }
         }
         
-        self.minMaxLabel.isHidden = !minMax
-        if minMax {
-            self.minMaxLabel.stringValue = toolTipFunc?(DoubleValue(maxValue)) ?? "\(Int(maxValue.rounded(toPlaces: 2) * 100))\(suffix)"
-            self.minMaxLabel.textColor = self.isDarkMode ? .white : .textColor
+        let values = points.compactMap { $0?.value }
+        if minMax, let minValue = values.min(), let maxValue = values.max() {
+            let format: (Double) -> String = { toolTipFunc?(DoubleValue($0)) ?? "\(Int($0.rounded(toPlaces: 2) * 100))\(suffix)" }
+            let labelColor = self.isDarkMode ? NSColor.white : NSColor.textColor
+            self.minMaxLabel.stringValue = format(maxValue)
+            self.minMaxLabel.textColor = labelColor
             self.minMaxLabel.sizeToFit()
-            let y = flipY ? xLegendHeight : height + xLegendHeight - self.minMaxLabel.frame.height
-            self.minMaxLabel.setFrameOrigin(NSPoint(x: 0, y: y))
+            self.minLabel.stringValue = format(minValue)
+            self.minLabel.textColor = labelColor
+            self.minLabel.sizeToFit()
+            let topMaxY = height + xLegendHeight - self.minMaxLabel.frame.height
+            let topMinY = height + xLegendHeight - self.minLabel.frame.height
+            self.minMaxLabel.setFrameOrigin(NSPoint(x: 0, y: flipY ? xLegendHeight : topMaxY))
+            self.minLabel.setFrameOrigin(NSPoint(x: 0, y: flipY ? topMinY : xLegendHeight))
+            self.minMaxLabel.isHidden = false
+            self.minLabel.isHidden = false
+        } else {
+            self.minMaxLabel.isHidden = true
+            self.minLabel.isHidden = true
+        }
+        
+        if average, !values.isEmpty {
+            let avgValue = values.reduce(0, +) / Double(values.count)
+            var scaledY = scaleValue(scale: scale, value: avgValue, maxValue: maxValue, zeroValue: zeroValue, maxHeight: height, limit: fixedScale)
+            if flipY {
+                scaledY = height - scaledY
+            }
+            let avgY = scaledY + xLegendHeight
+            
+            let avgPath = NSBezierPath()
+            avgPath.move(to: CGPoint(x: yLegendWidth, y: avgY))
+            avgPath.line(to: CGPoint(x: self.frame.width, y: avgY))
+            avgPath.setLineDash([4, 4], count: 2, phase: 0)
+            avgPath.lineWidth = offset
+            (self.isDarkMode ? NSColor.systemYellow : NSColor.systemOrange).withAlphaComponent(0.35).setStroke()
+            avgPath.stroke()
+            
+            let formatted = toolTipFunc?(DoubleValue(avgValue)) ?? "\(Int(avgValue.rounded(toPlaces: 2) * 100))\(suffix)"
+            self.avgLabel.stringValue = "Avg \(formatted)"
+            self.avgLabel.textColor = self.isDarkMode ? .white : .textColor
+            self.avgLabel.sizeToFit()
+            let rectY = max(xLegendHeight, min(avgY - self.avgLabel.frame.height / 2, height + xLegendHeight - self.avgLabel.frame.height))
+            self.avgLabel.setFrameOrigin(NSPoint(x: self.frame.width - self.avgLabel.frame.width - 2, y: rectY))
+            self.avgLabel.isHidden = false
+        } else {
+            self.avgLabel.isHidden = true
         }
         
         if xLegend, list.count >= 2 {
@@ -797,6 +849,12 @@ public class LineChartView: ChartView {
     public func setMinMax(_ newValue: Bool) {
         guard self.read({ self.minMax }) != newValue else { return }
         self.write { self.minMax = newValue }
+        self.displayIfVisible()
+    }
+    
+    public func setAverage(_ newValue: Bool) {
+        guard self.read({ self.average }) != newValue else { return }
+        self.write { self.average = newValue }
         self.displayIfVisible()
     }
     
