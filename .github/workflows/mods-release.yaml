@@ -43,8 +43,15 @@ env:
   GH_REPO: ${{ github.repository }}
 
 jobs:
-  release:
-    runs-on: macos-latest
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.tag.outputs.skip }}
+      tag: ${{ steps.tag.outputs.tag }}
+      base: ${{ steps.tag.outputs.base }}
+      rev: ${{ steps.tag.outputs.rev }}
+      rel: ${{ steps.tag.outputs.rel }}
+      orig: ${{ steps.tag.outputs.orig }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,11 +68,8 @@ jobs:
             TAG=$(git ls-remote --tags --refs "$UPSTREAM" 'v[0-9]*.[0-9]*.[0-9]*' | awk '{print $2}' | sed 's|refs/tags/||' | sort -V | tail -1)
           fi
           echo "Upstream tag: $TAG"
-          git config user.name "djcristi"
-          git config user.email "djcristi16@gmail.com"
           git remote add upstream "$UPSTREAM"
           git fetch --no-tags upstream master
-          git fetch --no-tags upstream "refs/tags/$TAG:refs/tags/upstream-$TAG"
           BASE=$(git merge-base HEAD upstream/master)
           # revision = number of mod builds already released for this upstream tag, plus one
           MAXR=$(gh release list --limit 200 --json tagName -q '.[].tagName' | sed -n "s/^\(mods-\)\{0,1\}$TAG-\(mod-\)\{0,1\}r\([0-9][0-9]*\)$/\3/p" | sort -n | tail -1)
@@ -95,14 +99,27 @@ jobs:
           echo "rev=$REV" >> "$GITHUB_OUTPUT"
           echo "rel=$REL" >> "$GITHUB_OUTPUT"
 
+  release:
+    needs: check
+    if: needs.check.outputs.skip != 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.check.outputs.orig }}
+
       - name: Rebase mods onto the tag
-        if: steps.tag.outputs.skip != 'true'
         id: rebase
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${{ steps.tag.outputs.tag }}"
-          BASE="${{ steps.tag.outputs.base }}"
+          TAG="${{ needs.check.outputs.tag }}"
+          BASE="${{ needs.check.outputs.base }}"
+          git config user.name "djcristi"
+          git config user.email "djcristi16@gmail.com"
+          git remote add upstream "$UPSTREAM"
+          git fetch --no-tags upstream "refs/tags/$TAG:refs/tags/upstream-$TAG"
           git log --oneline "$BASE"..HEAD
           PLIST="Stats/Supporting Files/Info.plist"
           ok=1
@@ -130,10 +147,9 @@ jobs:
           fi
 
       - name: Build
-        if: steps.tag.outputs.skip != 'true'
         run: |
-          /usr/libexec/PlistBuddy -c "Set :ModRevision ${{ steps.tag.outputs.rev }}" "Stats/Supporting Files/Info.plist" 2>/dev/null \
-            || /usr/libexec/PlistBuddy -c "Add :ModRevision string ${{ steps.tag.outputs.rev }}" "Stats/Supporting Files/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :ModRevision ${{ needs.check.outputs.rev }}" "Stats/Supporting Files/Info.plist" 2>/dev/null \
+            || /usr/libexec/PlistBuddy -c "Add :ModRevision string ${{ needs.check.outputs.rev }}" "Stats/Supporting Files/Info.plist"
           xcodebuild -scheme Stats -destination 'platform=macOS' -configuration Release \
             archive -archivePath build/Stats.xcarchive CODE_SIGNING_ALLOWED=NO
           mkdir -p dist
@@ -145,20 +161,19 @@ jobs:
           hdiutil create -volname "Stats-mod" -srcfolder dmgroot -ov -format UDZO Stats-mod.dmg
 
       - name: Publish release
-        if: steps.tag.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${{ steps.tag.outputs.tag }}"
-          REL="${{ steps.tag.outputs.rel }}"
-          REV="${{ steps.tag.outputs.rev }}"
+          TAG="${{ needs.check.outputs.tag }}"
+          REL="${{ needs.check.outputs.rel }}"
+          REV="${{ needs.check.outputs.rev }}"
           gh release delete "$REL" --yes --cleanup-tag 2>/dev/null || true
           git tag -f "$REL" HEAD
           if ! git push origin "refs/tags/$REL" --force; then
             # the default token may not push commits that change .github/workflows (upstream edited one); tag a commit that keeps
             # the fork's own workflow files instead: parent = current mods head (already on the fork), tree = build tree + fork .github
             echo "::warning::tag push rejected, tagging a commit with the fork's workflow files instead"
-            ORIG="${{ steps.tag.outputs.orig }}"
+            ORIG="${{ needs.check.outputs.orig }}"
             export GIT_INDEX_FILE="$RUNNER_TEMP/release-index"
             rm -f "$GIT_INDEX_FILE"
             git read-tree HEAD
@@ -175,10 +190,9 @@ jobs:
             --notes "Upstream $TAG with the mods branch (revision $REV) rebased on top. Ad-hoc signed. First install from a browser download: run \`xattr -cr Stats-mod.app\`. Later updates are installed by the app itself."
 
       - name: Move mods onto the new base
-        if: steps.tag.outputs.skip != 'true'
         run: |
-          TAG="${{ steps.tag.outputs.tag }}"
-          ORIG="${{ steps.tag.outputs.orig }}"
+          TAG="${{ needs.check.outputs.tag }}"
+          ORIG="${{ needs.check.outputs.orig }}"
           git push origin "refs/tags/upstream-$TAG:refs/tags/$TAG" || echo "::warning::could not mirror upstream tag $TAG"
           if [ "$(git rev-parse HEAD)" = "$ORIG" ]; then
             echo "mods already based on $TAG"
@@ -188,8 +202,21 @@ jobs:
               || echo "::warning::mods not moved onto $TAG (it changed during the run or the push was rejected); rebase locally (upstream may have changed workflow files)"
           fi
 
+  sync-master:
+    needs: [check, release]
+    if: always() && needs.check.result == 'success' && (needs.release.result == 'success' || needs.release.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Move master onto the new base
         run: |
+          git config user.name "djcristi"
+          git config user.email "djcristi16@gmail.com"
+          git remote add upstream "$UPSTREAM"
+          git fetch --no-tags upstream master
           git fetch --no-tags origin master
           ORIGM=$(git rev-parse origin/master)
           if git merge-base --is-ancestor upstream/master "$ORIGM"; then
