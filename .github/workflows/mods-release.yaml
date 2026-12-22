@@ -250,6 +250,11 @@ jobs:
 
       - name: Build
         run: |
+          ls -d /Applications/Xcode*.app || true
+          LATEST_XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          echo "Selected Xcode: $LATEST_XCODE"
+          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          xcodebuild -version
           /usr/libexec/PlistBuddy -c "Set :ModRevision ${{ needs.check.outputs.rev }}" "Stats/Supporting Files/Info.plist" 2>/dev/null \
             || /usr/libexec/PlistBuddy -c "Add :ModRevision string ${{ needs.check.outputs.rev }}" "Stats/Supporting Files/Info.plist"
           xcodebuild -scheme Stats -destination 'platform=macOS' -configuration Release \
