@@ -204,8 +204,8 @@ jobs:
 
   release-intel:
     needs: [check, release]
-    if: always() && needs.check.result == 'success' && needs.check.outputs.skip != 'true' && needs.release.result == 'cancelled'
-    runs-on: macos-26-intel
+    if: "!cancelled() && needs.check.result == 'success' && needs.check.outputs.skip != 'true' && needs.release.result != 'success' && needs.release.result != 'skipped'"
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
         with:
