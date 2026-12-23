@@ -5,11 +5,11 @@ name: mods-release
 # for that upstream tag (1 for a new tag, +1 per further build; the app compares it after the version).
 # After a successful release the `mods` branch is moved onto the same rebased commit (force-with-lease) and the upstream tag is mirrored, so mods always starts at the latest upstream release.
 # If upstream changed workflow files the default token cannot push them: the release is then tagged on a commit with the fork's own workflows, and moving mods/master is skipped with a warning.
-# Triggers: every 3h poll (builds only for an upstream tag with no release yet, retrying automatically when macOS runners are busy), push to mods (via mods-trigger.yaml) and manual runs (both build a new -rN revision).
+# Triggers: hourly poll (builds only for an upstream tag with no release yet, retrying automatically when macOS runners are busy), push to mods (via mods-trigger.yaml) and manual runs (both build a new -rN revision).
 
 on:
   schedule:
-    - cron: '17 */3 * * *'
+    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       tag:
